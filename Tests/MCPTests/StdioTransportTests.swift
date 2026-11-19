@@ -54,6 +54,35 @@ struct StdioTransportTests {
         #expect(fcntl(output.rawValue, F_GETFL) & O_NONBLOCK == 0)
     }
 
+    @Test("Connect and disconnect over a socket pair")
+    func testSocketPairConnection() async throws {
+        // Node's child_process.spawn gives the server socketpairs for stdio, and fstat
+        // reports st_dev == -1 for them on macOS.
+        var inputPair: [Int32] = [0, 0]
+        var outputPair: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, Int32(SOCK_STREAM), 0, &inputPair) == 0)
+        #expect(socketpair(AF_UNIX, Int32(SOCK_STREAM), 0, &outputPair) == 0)
+        let input = FileDescriptor(rawValue: inputPair[0])
+        let writer = FileDescriptor(rawValue: inputPair[1])
+        let reader = FileDescriptor(rawValue: outputPair[0])
+        let output = FileDescriptor(rawValue: outputPair[1])
+        defer {
+            try? input.close()
+            try? writer.close()
+            try? reader.close()
+            try? output.close()
+        }
+
+        let transport = StdioTransport(input: input, output: output, logger: nil)
+        try await transport.connect()
+        #expect(fcntl(input.rawValue, F_GETFL) & O_NONBLOCK != 0)
+        #expect(fcntl(output.rawValue, F_GETFL) & O_NONBLOCK != 0)
+
+        await transport.disconnect()
+        #expect(fcntl(input.rawValue, F_GETFL) & O_NONBLOCK == 0)
+        #expect(fcntl(output.rawValue, F_GETFL) & O_NONBLOCK == 0)
+    }
+
     @Test("Disconnect cancels a backpressured send before restoring descriptor flags")
     func testDisconnectDuringBackpressuredSend() async throws {
         let (input, writer) = try FileDescriptor.pipe()

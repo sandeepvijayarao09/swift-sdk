@@ -144,7 +144,7 @@ import struct Foundation.Data
                     throw MCPError.transportError(Errno(rawValue: CInt(errno)))
                 }
                 return DescriptorState(
-                    flags: flags, device: UInt64(status.st_dev), inode: UInt64(status.st_ino))
+                    flags: flags, device: Self.device(of: status), inode: Self.inode(of: status))
             #else
                 // For platforms where non-blocking operations aren't supported
                 throw MCPError.internalError(
@@ -152,12 +152,23 @@ import struct Foundation.Data
             #endif
         }
 
+        // `st_dev` is signed on Darwin, and `fstat` reports -1 for sockets, such as the
+        // socketpairs Node's `child_process.spawn` uses for stdio. The values are only
+        // compared for identity, so keep the bit pattern rather than trapping.
+        private static func device(of status: stat) -> UInt64 {
+            UInt64(truncatingIfNeeded: status.st_dev)
+        }
+
+        private static func inode(of status: stat) -> UInt64 {
+            UInt64(truncatingIfNeeded: status.st_ino)
+        }
+
         private func restoreFlags(_ state: DescriptorState, for fileDescriptor: FileDescriptor) {
             guard state.flags & O_NONBLOCK == 0 else { return }
             var status = stat()
             guard fstat(fileDescriptor.rawValue, &status) == 0,
-                UInt64(status.st_dev) == state.device,
-                UInt64(status.st_ino) == state.inode
+                Self.device(of: status) == state.device,
+                Self.inode(of: status) == state.inode
             else { return }
             let currentFlags = fcntl(fileDescriptor.rawValue, F_GETFL)
             guard currentFlags >= 0 else { return }
